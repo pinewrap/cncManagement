@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { invoiceTotals, taxLabel } from "@/lib/calculations";
+import { computeInvoice } from "@/lib/calculations";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -55,30 +55,23 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     }
   }
 
-  const rates = invoices[0]?.customer.province;
-  const allLineItems = invoices.flatMap((inv) => inv.lineItems);
-  const totals = invoiceTotals(
-    allLineItems,
-    rates?.gstHstRate ?? 0,
-    rates?.pstQstRate ?? 0,
-    invoices.reduce((s, inv) => s + Number(inv.otherChargesAmount), 0)
-  );
+  const perInvoice = invoices.map((inv) => ({ inv, t: computeInvoice(inv) }));
+  const totalSpend = perInvoice.reduce((s, { t }) => s + t.total, 0);
+  const subtotal = perInvoice.reduce((s, { t }) => s + t.subtotal, 0);
 
   return NextResponse.json({
     invoiceCount: invoices.length,
-    totalSpend: totals.total,
-    subtotal: totals.subtotal,
+    totalSpend,
+    subtotal,
     products: Array.from(productMap.values()).sort((a, b) => b.totalAmount - a.totalAmount),
-    invoices: invoices.map((inv) => {
-      const r = inv.customer.province;
-      const t = invoiceTotals(inv.lineItems, r?.gstHstRate ?? 0, r?.pstQstRate ?? 0, inv.otherChargesAmount);
+    invoices: perInvoice.map(({ inv, t }) => {
       return {
         id: inv.id,
         invoiceNumber: inv.invoiceNumber,
         invoiceDate: inv.invoiceDate,
         paymentStatus: inv.paymentStatus,
         total: t.total,
-        taxLabel: r ? taxLabel(r.taxType) : null,
+         taxLabel: t.taxLabel,
         lineItems: inv.lineItems.map((li) => ({
           activity: li.activity,
           description: li.description,

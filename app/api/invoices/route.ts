@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { invoiceTotals, nextInvoiceNumber, extractInvoiceNumber, taxLabel } from "@/lib/calculations";
+import { computeInvoice, creditError, nextInvoiceNumber, extractInvoiceNumber } from "@/lib/calculations";
 
 export async function GET(req: NextRequest) {
   const customerId = req.nextUrl.searchParams.get("customerId");
@@ -31,14 +31,7 @@ export async function GET(req: NextRequest) {
 
     let totalAmount = 0;
     for (const invoice of matching) {
-      const rates = invoice.customer.province;
-      const totals = invoiceTotals(
-        invoice.lineItems,
-        rates?.gstHstRate ?? 0,
-        rates?.pstQstRate ?? 0,
-        invoice.otherChargesAmount
-      );
-      totalAmount += totals.total;
+      totalAmount += computeInvoice(invoice).total;
     }
 
     return NextResponse.json({ count: matching.length, totalAmount });
@@ -63,20 +56,10 @@ export async function GET(req: NextRequest) {
   const hasMore = invoices.length > take;
   const page = invoices.slice(0, take);
  
-  const withTotals = page.map((invoice) => {
-    const rates = invoice.customer.province;
-    const totals = invoiceTotals(
-      invoice.lineItems,
-      rates?.gstHstRate ?? 0,
-      rates?.pstQstRate ?? 0,
-      invoice.otherChargesAmount
-    );
-    return {
-      ...invoice,
-      ...totals,
-      taxLabel: rates ? taxLabel(rates.taxType) : null,
-    };
-  });
+  const withTotals = page.map((invoice) => ({
+    ...invoice,
+    ...computeInvoice(invoice),
+  }));
  
   return NextResponse.json({
     invoices: withTotals,
@@ -86,6 +69,11 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
+
+  const creditProblem = creditError(body.lineItems ?? [], body.otherChargesAmount ?? 0, body.creditAmount ?? 0);
+  if (creditProblem) {
+    return NextResponse.json({ error: creditProblem }, { status: 400 });
+  }
 
   const invoice = await prisma.$transaction(async (tx) => {
     const allInvoices = await tx.invoice.findMany({ select: { invoiceNumber: true } });
@@ -103,6 +91,8 @@ export async function POST(req: NextRequest) {
         dueDate: body.dueDate ? new Date(body.dueDate) : null,
         otherChargesLabel: body.otherChargesLabel ?? null,
         otherChargesAmount: body.otherChargesAmount ?? 0,
+        creditLabel: body.creditLabel ?? null,
+        creditAmount: body.creditAmount ?? 0,
         footerNote: body.footerNote ?? null,
         extraNotes: body.extraNotes?.length ? body.extraNotes.join("\n") : null,
         lineItems: {
@@ -134,16 +124,5 @@ export async function POST(req: NextRequest) {
     return created;
   });
 
-  const rates = invoice.customer.province;
-  const totals = invoiceTotals(
-    invoice.lineItems,
-    rates?.gstHstRate ?? 0,
-    rates?.pstQstRate ?? 0,
-    invoice.otherChargesAmount
-  );
-
-  return NextResponse.json(
-    { ...invoice, ...totals, taxLabel: rates ? taxLabel(rates.taxType) : null },
-    { status: 201 }
-  );
+   return NextResponse.json({ ...invoice, ...computeInvoice(invoice) }, { status: 201 });
 }

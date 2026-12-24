@@ -27,6 +27,8 @@ export type InvoicePdfData = {
   subtotal: number;
   otherChargesLabel: string | null;
   otherChargesAmount: number;
+  creditLabel?: string | null;
+  creditAmount?: number;
   gstHstAmount: number;
   pstQstAmount: number;
   total: number;
@@ -192,6 +194,7 @@ function computeTotalsBlockHeight(
   let h = 0;
   if (data.otherChargesAmount) h += rowH;
   h += rowH; // subtotal (now includes other charges in its value, but is still its own row)
+  if (data.creditAmount) h += rowH; // credit (returned goods), sits between subtotal and tax
   h += rowH; // tax
   if (data.pstQstAmount > 0 && data.pstQstRateDisplay) h += rowH;
   h += 20;
@@ -409,6 +412,14 @@ export function generateInvoicePdf(data: InvoicePdfData): jsPDF {
   doc.setTextColor(navy);
   doc.text(money(data.subtotal + data.otherChargesAmount), valueX, totalsY, { align: "right" });
   totalsY += 20;
+  if (data.creditAmount) {
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(gold);
+    doc.text(data.creditLabel || "CREDIT", labelX, totalsY);
+    doc.setTextColor(navy);
+    doc.text(`-${money(data.creditAmount)}`, valueX, totalsY, { align: "right" });
+    totalsY += 20;
+  }
 
   doc.setFont("helvetica", "bold");
   doc.setTextColor(gold);

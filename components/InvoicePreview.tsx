@@ -31,6 +31,8 @@ type Props = {
   subtotal: number;
   otherChargesLabel: string;
   otherChargesAmount: number;
+  creditLabel?: string;
+  creditAmount?: number;
   gstHstAmount: number;
   pstQstAmount: number;
   total: number;
@@ -62,6 +64,8 @@ export default function InvoicePreview({
   subtotal,
   otherChargesLabel,
   otherChargesAmount,
+  creditLabel,
+  creditAmount = 0,
   gstHstAmount,
   pstQstAmount,
   total,
@@ -231,6 +235,13 @@ export default function InvoicePreview({
             <span style={{ color: gold, fontWeight: "bold" }}>SUBTOTAL</span>
             <span>{money(subtotal + otherChargesAmount)}</span>
           </div>
+
+          {creditAmount > 0 && (
+            <div style={{ display: "flex", justifyContent: "space-between", padding: "3px 0" }}>
+              <span style={{ color: gold }}>{creditLabel || "CREDIT"}</span>
+              <span>-{money(creditAmount)}</span>
+            </div>
+          )}
 
           <div style={{ display: "flex", justifyContent: "space-between", padding: "3px 0" }}>
             <span style={{ color: gold, fontWeight: "bold" }}>

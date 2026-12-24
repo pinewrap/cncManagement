@@ -11,7 +11,7 @@ import {
   packageLabel,
   comparePackageSizeDesc,
 } from "@/lib/calculations";
-import { generateInvoicePdf, loadLogoDataUrl, invoiceFilename } from "@/lib/pdf";
+import { generateInvoicePdf, loadLogoDataUrl, invoiceFilename, isoToDateOnly } from "@/lib/pdf";
 import InvoicePreview from "@/components/InvoicePreview";
 
 type Province = { province: string; taxType: string; gstHstRate: string; pstQstRate: string };
@@ -21,7 +21,6 @@ type Customer = {
   phone: string | null;
   email: string | null;
   street: string | null;
-  poBox: string | null;
   city: string | null;
   postalCode: string | null;
   province: Province | null;
@@ -76,10 +75,13 @@ export default function EditInvoicePage() {
 
   const [lineItems, setLineItems] = useState<LineItem[]>([]);
   const [invoiceNumber, setInvoiceNumber] = useState("");
+  const [poNumber, setPoNumber] = useState("");
   const [invoiceDate, setInvoiceDate] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [otherChargesLabel, setOtherChargesLabel] = useState("");
   const [otherChargesAmount, setOtherChargesAmount] = useState("");
+  const [creditLabel, setCreditLabel] = useState("");
+  const [creditAmount, setCreditAmount] = useState("");
   const [footerNote, setFooterNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -101,10 +103,13 @@ export default function EditInvoicePage() {
 
       setSelectedCustomer(invoice.customer);
       setInvoiceNumber(invoice.invoiceNumber);
+      setPoNumber(invoice.poNumber ?? "");
       setInvoiceDate(toDateInputValue(invoice.invoiceDate));
       setDueDate(toDateInputValue(invoice.dueDate));
       setOtherChargesLabel(invoice.otherChargesLabel ?? "");
       setOtherChargesAmount(invoice.otherChargesAmount ? String(invoice.otherChargesAmount) : "");
+      setCreditLabel(invoice.creditLabel ?? "");
+      setCreditAmount(invoice.creditAmount ? String(invoice.creditAmount) : "");
       setFooterNote(invoice.footerNote ?? "");
       setLineItems(
         invoice.lineItems.map((li: any) => ({
@@ -203,8 +208,9 @@ export default function EditInvoicePage() {
       loadLogoDataUrl().then((logoDataUrl) =>
         generateInvoicePdf({
           invoiceNumber: invoice.invoiceNumber,
-          invoiceDate: new Date(invoice.invoiceDate).toLocaleDateString("en-CA"),
-          dueDate: invoice.dueDate ? new Date(invoice.dueDate).toLocaleDateString("en-CA") : null,
+          poNumber: invoice.poNumber,
+          invoiceDate: isoToDateOnly(invoice.invoiceDate),
+          dueDate: invoice.dueDate ? isoToDateOnly(invoice.dueDate) : null,
           logoDataUrl,
           customer: invoice.customer,
           lineItems: invoice.lineItems.map((li: any) => ({
@@ -426,6 +432,16 @@ export default function EditInvoicePage() {
           <div className="flex justify-between py-1">
             <span>{otherChargesLabel || "Other"}</span>
             <span>${totals.otherChargesAmount.toFixed(2)}</span>
+          </div>
+        )}
+        <div className="flex justify-between py-1">
+          <span>Subtotal</span>
+          <span>${(totals.subtotal + totals.otherChargesAmount).toFixed(2)}</span>
+        </div>
+        {totals.creditAmount > 0 && (
+          <div className="flex justify-between py-1">
+            <span>{creditLabel || "Credit"}</span>
+            <span>-${totals.creditAmount.toFixed(2)}</span>
           </div>
         )}
         <div className="flex justify-between py-1">
