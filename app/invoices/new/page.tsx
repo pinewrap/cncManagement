@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { invoiceTotals, taxLabel as getTaxLabel, deriveActivity, deriveDescription, groupProductLines, packageLabel, comparePackageSizeDesc } from "@/lib/calculations";
+import { invoiceTotals, effectiveTaxRates, deriveActivity, deriveDescription, groupProductLines, packageLabel, comparePackageSizeDesc } from "@/lib/calculations";
 import { generateInvoicePdf, generatePackingSlipPdf, loadLogoDataUrl, invoiceFilename, packingSlipFilename, isoToDateOnly } from "@/lib/pdf";
 import InvoicePreview from "@/components/InvoicePreview";
 
@@ -101,6 +101,8 @@ export default function NewInvoicePage() {
   const [poNumber, setPoNumber] = useState("");
   const [otherChargesLabel, setOtherChargesLabel] = useState("");
   const [otherChargesAmount, setOtherChargesAmount] = useState("");
+  const [creditLabel, setCreditLabel] = useState("");
+  const [creditAmount, setCreditAmount] = useState("");
   const [dueDate, setDueDate] = useState(defaultDueDate());
   const [invoiceDate, setInvoiceDate] = useState(defaultTodayDate());
   const [dueDateTouched, setDueDateTouched] = useState(false);
@@ -181,14 +183,16 @@ export default function NewInvoicePage() {
   const numericLineItems = lineItems
     .filter((li) => li.unitPrice && li.quantity)
     .map((li) => ({ unitPrice: parseFloat(li.unitPrice) || 0, quantity: parseFloat(li.quantity) || 0 }));
-  const rates = selectedCustomer?.province;
+  const tax = effectiveTaxRates(selectedCustomer?.province);
   const totals = invoiceTotals(
     numericLineItems,
-    rates ? Number(rates.gstHstRate) : 0,
-    rates ? Number(rates.pstQstRate) : 0,
-    parseFloat(otherChargesAmount) || 0
+    tax.gstHstRate,
+    tax.pstQstRate,
+    parseFloat(otherChargesAmount) || 0,
+    parseFloat(creditAmount) || 0
   );
-  const taxLabelDisplay = rates ? getTaxLabel(rates.taxType) : null;
+  const taxLabelDisplay = tax.taxLabel;
+  const creditTooBig = totals.creditAmount > totals.subtotal + totals.otherChargesAmount + 0.005;
 
   async function handlePackingSlip() {
     if (!selectedCustomer) {
@@ -226,6 +230,13 @@ export default function NewInvoicePage() {
       return;
     }
 
+
+    if (creditTooBig) {
+      alert("The credit can't be more than the invoice subtotal.");
+      return;
+    }
+
+
     setSubmitting(true);
     const res = await fetch("/api/invoices", {
       method: "POST",
@@ -238,6 +249,8 @@ export default function NewInvoicePage() {
         dueDate: dueDate || undefined,
         otherChargesLabel: otherChargesLabel || undefined,
         otherChargesAmount: parseFloat(otherChargesAmount) || undefined,
+        creditLabel: creditLabel || undefined,
+        creditAmount: parseFloat(creditAmount) || undefined,
         footerNote: footerNote || undefined,
         lineItems: validLines.map((li) => ({
           productId: li.productId || undefined,
@@ -250,6 +263,11 @@ export default function NewInvoicePage() {
     });
     const invoice = await res.json();
     setSubmitting(false);
+
+    if (!res.ok) {
+      alert(invoice.error ?? "Couldn't create the invoice.");
+      return;
+    }
 
     // Generate + download the PDF immediately, matching CNC's reference layout
     const [doc] = await Promise.all([
@@ -267,12 +285,13 @@ export default function NewInvoicePage() {
             unitPrice: Number(li.unitPrice),
           })),
           taxLabel: invoice.taxLabel,
-          gstHstRateDisplay: rates ? `${(Number(rates.gstHstRate) * 100).toFixed(0)}%` : "0%",
-          pstQstRateDisplay:
-            rates && Number(rates.pstQstRate) > 0 ? `${(Number(rates.pstQstRate) * 100).toFixed(3)}%` : null,
+          gstHstRateDisplay: invoice.gstHstRateDisplay,
+          pstQstRateDisplay: invoice.pstQstRateDisplay,
           subtotal: invoice.subtotal,
           otherChargesLabel: invoice.otherChargesLabel,
           otherChargesAmount: invoice.otherChargesAmount,
+          creditLabel: invoice.creditLabel,
+          creditAmount: invoice.creditAmount,
           gstHstAmount: invoice.gstHstAmount,
           pstQstAmount: invoice.pstQstAmount,
           total: invoice.total,
@@ -520,6 +539,26 @@ export default function NewInvoicePage() {
           onChange={(e) => setOtherChargesAmount(e.target.value)}
         />
         <input
+          placeholder="Credit label (e.g. Returned goods) — optional"
+          className="rounded border px-3 py-2"
+          value={creditLabel}
+          onChange={(e) => setCreditLabel(e.target.value)}
+        />
+        <div>
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            placeholder="Credit amount for returned product — optional"
+            className="w-full rounded border px-3 py-2"
+            value={creditAmount}
+            onChange={(e) => setCreditAmount(e.target.value)}
+          />
+          {creditTooBig && (
+            <p className="mt-1 text-xs text-red-600">Credit is more than the invoice subtotal.</p>
+          )}
+        </div>
+        <input
           type="date"
           placeholder="Due date"
           className="rounded border px-3 py-2"
@@ -546,6 +585,12 @@ export default function NewInvoicePage() {
           <span>Subtotal</span>
           <span>${(totals.subtotal + totals.otherChargesAmount).toFixed(2)}</span>
         </div>
+        {totals.creditAmount > 0 && (
+          <div className="flex justify-between py-1">
+            <span>{creditLabel || "Credit"}</span>
+            <span>-${totals.creditAmount.toFixed(2)}</span>
+          </div>
+        )}
         <div className="flex justify-between py-1">
           <span>{taxLabelDisplay ?? "Tax"}</span>
           <span>${totals.gstHstAmount.toFixed(2)}</span>
@@ -585,11 +630,13 @@ export default function NewInvoicePage() {
               quantity: parseFloat(li.quantity) || 0,
             }))}
           taxLabel={taxLabelDisplay}
-          gstHstRateDisplay={rates ? `${(Number(rates.gstHstRate) * 100).toFixed(0)}%` : "0%"}
-          pstQstRateDisplay={rates && Number(rates.pstQstRate) > 0 ? `${(Number(rates.pstQstRate) * 100).toFixed(3)}%` : null}
+          gstHstRateDisplay={tax.gstHstRateDisplay}
+          pstQstRateDisplay={tax.pstQstRateDisplay}
           subtotal={totals.subtotal}
           otherChargesLabel={otherChargesLabel}
           otherChargesAmount={totals.otherChargesAmount}
+          creditLabel={creditLabel}
+          creditAmount={totals.creditAmount}
           gstHstAmount={totals.gstHstAmount}
           pstQstAmount={totals.pstQstAmount}
           total={totals.total}

@@ -138,15 +138,17 @@ export function invoiceTotals(
   lineItems: LineItem[],
   gstHstRate: Decimal | number,
   pstQstRate: Decimal | number,
-  otherChargesAmount: Decimal | number = 0
+  otherChargesAmount: Decimal | number = 0,
+  creditAmount: Decimal | number = 0
 ) {
   const sub = subtotal(lineItems);
-  const taxBase = sub + Number(otherChargesAmount);
+  const taxBase = sub + Number(otherChargesAmount) - Number(creditAmount);
   const gstHstAmount = taxBase * Number(gstHstRate);
   const pstQstAmount = taxBase * Number(pstQstRate);
   return {
     subtotal: sub,
     otherChargesAmount: Number(otherChargesAmount),
+    creditAmount: Number(creditAmount),
     gstHstAmount,
     pstQstAmount,
     total: taxBase + gstHstAmount + pstQstAmount,
@@ -160,6 +162,96 @@ export function taxLabel(taxType: string): string {
   if (taxType === "GST + PST") return "GST/PST";
   return "GST";
 }
+
+
+/** Returns an error message if the credit is invalid, otherwise null. */
+export function creditError(
+  lineItems: LineItem[],
+  otherChargesAmount: Decimal | number,
+  creditAmount: Decimal | number
+): string | null {
+  const credit = Number(creditAmount);
+  if (!Number.isFinite(credit) || credit < 0) return "Credit must be a positive amount.";
+  const ceiling = subtotal(lineItems) + Number(otherChargesAmount);
+  if (credit > ceiling + 0.005) return "Credit can't be more than the invoice subtotal.";
+  return null;
+}
+
+// ── Tax policy ───────────────────────────────────────────────────────────────
+// CNC is registered in Ontario. Ontario customers are charged Ontario's HST
+// (13%, from the ProvinceTaxRate table). Customers in EVERY other province are
+// charged a flat 5% GST only — no PST/QST, no provincial HST.
+// This is the ONE place that rule lives. To change it, change it here.
+export const HOME_PROVINCE = "ON";
+export const OUT_OF_PROVINCE_GST_RATE = 0.05;
+
+type ProvinceRateRow = {
+  province: string;
+  taxType: string;
+  gstHstRate: Decimal | number | string;
+  pstQstRate: Decimal | number | string;
+};
+
+const pct = (rate: number, digits: number) => `${(rate * 100).toFixed(digits)}%`;
+
+export function effectiveTaxRates(province: ProvinceRateRow | null | undefined) {
+  if (!province) {
+    return {
+      taxType: null as string | null,
+      gstHstRate: 0,
+      pstQstRate: 0,
+      taxLabel: null as string | null,
+      gstHstRateDisplay: "0%",
+      pstQstRateDisplay: null as string | null,
+    };
+  }
+
+  if (province.province === HOME_PROVINCE) {
+    const gst = Number(province.gstHstRate);
+    const pst = Number(province.pstQstRate);
+    return {
+      taxType: province.taxType as string | null,
+      gstHstRate: gst,
+      pstQstRate: pst,
+      taxLabel: taxLabel(province.taxType) as string | null,
+      gstHstRateDisplay: pct(gst, 0),
+      pstQstRateDisplay: pst > 0 ? pct(pst, 3) : null,
+    };
+  }
+
+  return {
+    taxType: "GST only" as string | null,
+    gstHstRate: OUT_OF_PROVINCE_GST_RATE,
+    pstQstRate: 0,
+    taxLabel: "GST" as string | null,
+    gstHstRateDisplay: pct(OUT_OF_PROVINCE_GST_RATE, 0),
+    pstQstRateDisplay: null as string | null,
+  };
+}
+
+/** Totals + tax label/rate strings for a saved invoice. Used by every API route. */
+export function computeInvoice(invoice: {
+  lineItems: LineItem[];
+  otherChargesAmount: Decimal | number;
+  creditAmount?: Decimal | number | null;
+  customer: { province: ProvinceRateRow | null };
+}) {
+  const rates = effectiveTaxRates(invoice.customer.province);
+  const totals = invoiceTotals(
+    invoice.lineItems,
+    rates.gstHstRate,
+    rates.pstQstRate,
+    invoice.otherChargesAmount,
+    invoice.creditAmount ?? 0
+  );
+  return {
+    ...totals,
+    taxLabel: rates.taxLabel,
+    gstHstRateDisplay: rates.gstHstRateDisplay,
+    pstQstRateDisplay: rates.pstQstRateDisplay,
+  };
+}
+
 
 /**
  * Next invoice number in CNC's format, e.g. "CNC-INV 3017". Pass in the

@@ -125,6 +125,8 @@ model Invoice {
   dueDate            DateTime?
   paymentStatus      PaymentStatus @default(UNPAID)
   otherChargesLabel  String? // e.g. "Freight" — null if not used on this invoice
+  creditLabel        String? // e.g. "Returned goods credit" — null if no credit on this invoice
+  creditAmount       Decimal       @default(0) @db.Decimal(10, 2) // positive number; subtracted before tax
   otherChargesAmount Decimal       @default(0) @db.Decimal(10, 2)
   footerNote         String? // e.g. retention-of-title clause — varies per invoice in the reference PDFs
   extraNotes         String?

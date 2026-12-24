@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { invoiceTotals, taxLabel } from "@/lib/calculations";
+import { computeInvoice, creditError } from "@/lib/calculations";
 import { PaymentStatus } from "@prisma/client";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -17,19 +17,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
   }
 
-  const rates = invoice.customer.province;
-  const totals = invoiceTotals(
-    invoice.lineItems,
-    rates?.gstHstRate ?? 0,
-    rates?.pstQstRate ?? 0,
-    invoice.otherChargesAmount
-  );
-
-  return NextResponse.json({
-    ...invoice,
-    ...totals,
-    taxLabel: rates ? taxLabel(rates.taxType) : null,
-  });
+  return NextResponse.json({ ...invoice, ...computeInvoice(invoice) });
 }
 
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -75,6 +63,11 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
   }
 
+  const creditProblem = creditError(body.lineItems, body.otherChargesAmount ?? 0, body.creditAmount ?? 0);
+  if (creditProblem) {
+    return NextResponse.json({ error: creditProblem }, { status: 400 });
+  }
+
   const updated = await prisma.$transaction(async (tx) => {
     await tx.stockTransaction.deleteMany({
       where: { txnType: "SALE", reference: existing.invoiceNumber },
@@ -91,6 +84,8 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         paymentStatus: (body.paymentStatus as PaymentStatus) ?? existing.paymentStatus,
         otherChargesLabel: body.otherChargesLabel ?? null,
         otherChargesAmount: body.otherChargesAmount ?? 0,
+        creditLabel: body.creditLabel ?? null,
+        creditAmount: body.creditAmount ?? 0,
         footerNote: body.footerNote ?? null,
         lineItems: {
           create: body.lineItems.map((item: any) => ({
@@ -121,17 +116,5 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     return invoice;
   });
 
-  const rates = updated.customer.province;
-  const totals = invoiceTotals(
-    updated.lineItems,
-    rates?.gstHstRate ?? 0,
-    rates?.pstQstRate ?? 0,
-    updated.otherChargesAmount
-  );
-
-  return NextResponse.json({
-    ...updated,
-    ...totals,
-    taxLabel: rates ? taxLabel(rates.taxType) : null,
-  });
+  return NextResponse.json({ ...updated, ...computeInvoice(updated) });
 }

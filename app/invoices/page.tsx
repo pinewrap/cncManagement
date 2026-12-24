@@ -12,7 +12,9 @@ type InvoiceListItem = {
   invoiceDate: string;
   dueDate: string | null;
   paymentStatus: string;
+  poNumber: string | null;
   otherChargesLabel: string | null;
+  creditLabel: string | null;
   footerNote: string | null;
   customer: {
     name: string;
@@ -23,8 +25,11 @@ type InvoiceListItem = {
   };
   lineItems: { activity: string; description: string; quantity: string; unitPrice: string }[];
   taxLabel: string | null;
+  gstHstRateDisplay: string;
+  pstQstRateDisplay: string | null;
   subtotal: number;
   otherChargesAmount: number;
+  creditAmount: number;
   gstHstAmount: number;
   pstQstAmount: number;
   total: number;
@@ -156,6 +161,7 @@ export default function InvoicesPage() {
     const logoDataUrl = await loadLogoDataUrl();
     const doc = generateInvoicePdf({
       invoiceNumber: inv.invoiceNumber,
+      poNumber: inv.poNumber,
       invoiceDate: isoToDateOnly(inv.invoiceDate),
       dueDate: inv.dueDate ? isoToDateOnly(inv.dueDate) : null,
       logoDataUrl,
@@ -166,16 +172,13 @@ export default function InvoicesPage() {
         unitPrice: Number(li.unitPrice),
       })),
       taxLabel: inv.taxLabel,
-      gstHstRateDisplay: inv.customer.province
-        ? `${(Number(inv.customer.province.gstHstRate) * 100).toFixed(0)}%`
-        : "0%",
-      pstQstRateDisplay:
-        inv.customer.province && Number(inv.customer.province.pstQstRate) > 0
-          ? `${(Number(inv.customer.province.pstQstRate) * 100).toFixed(3)}%`
-          : null,
+      gstHstRateDisplay: inv.gstHstRateDisplay,
+      pstQstRateDisplay: inv.pstQstRateDisplay,
       subtotal: inv.subtotal,
       otherChargesLabel: inv.otherChargesLabel,
       otherChargesAmount: inv.otherChargesAmount,
+      creditLabel: inv.creditLabel,
+      creditAmount: inv.creditAmount,
       gstHstAmount: inv.gstHstAmount,
       pstQstAmount: inv.pstQstAmount,
       total: inv.total,
